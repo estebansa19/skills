@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: commit-ticket-branch
+description: The branch starts with a ticket key after a type segment; the message must lead with the uppercased key.
+context:
+  scaffold_script: setup.sh

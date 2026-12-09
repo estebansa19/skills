@@ -2,3 +2,5 @@
 dist/
 # Left behind by the retired symlink installer; nothing reads it. Safe to delete.
 .generated/
+# Written by every eval run (evals/run.sh).
+evals/results/
