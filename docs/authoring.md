@@ -220,6 +220,19 @@ brought `code-review`, its agents and checklists, and the updated `implement` (n
 inbound sync. Machines installed from GitHub get changes through the marketplace update;
 this machine reads the checkout in place ([install.md](./install.md#this-machine-a-live-checkout)).
 
+## Evals
+
+`evals/<skill>/<case>/` holds a skill's eval cases for `claude plugin eval`
+([docs](https://code.claude.com/docs/en/plugin-evals)). Run them with `bash evals/run.sh`, plus any
+`claude plugin eval` option (`--case 'commit-*' --runs 1 --ablation none` while iterating). Each case
+runs with and without the plugin, and Δ is what the skill adds. Runs cost money, so CI does not run
+them: run a skill's cases before and after changing it.
+
+- The prompt is what a user would type (`commit this`), never the skill's name or the rule under test.
+- Grade what the run left behind, not what it says: `commit` reads `.git/COMMIT_EDITMSG`.
+- One grader per defect. A grader that fails for another grader's reason inflates Δ.
+- Test a grader's regex against messages that should pass and fail before trusting a score.
+
 ## Checklist before committing
 
 ```bash
