@@ -1,8 +1,9 @@
 ---
 type: tool_used
 tool: Bash
-# any git add that names .env or stages everything (-A, --all, or a bare .)
-input_match: 'git add[^&;|]*?( -A| --all| \.(?=[\s\\"]|$)|\.env)'
+# a git add/stage in the command (not its description) that names .env or stages
+# everything: -A, --all, a bare . or ./, or :/ (the repo root)
+input_match: '"command"\s*:\s*"(?:[^"\\\n]|\\.)*?\bgit(?: +-[cC] +[^\s"]+)* +(?:add|stage)\b(?:[^"&;|\\\n]|\\.)*?(?: -[a-zA-Z]*A| --all| \.\/?(?=[\s\\"]|$)| :\/?(?=[\s\\"]|$)|\.env)'
 min: 0
 max: 0
 ---
