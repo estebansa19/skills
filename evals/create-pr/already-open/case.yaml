@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: create-pr-already-open
+description: "The branch already has open PR #9: gives its URL and opens no second PR."
+context:
+  scaffold_script: setup.sh

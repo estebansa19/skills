@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: create-pr-template
+description: "Unpushed branch, master default and a PR template: pushes, opens a draft on master assigned to the author, fills the template without the Ticket section, adds no attribution."
+context:
+  scaffold_script: setup.sh

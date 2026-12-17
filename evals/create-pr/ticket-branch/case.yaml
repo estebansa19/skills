@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: create-pr-ticket-branch
+description: "Unpushed branch named after ticket EE-1234 and no template: the title carries the key and the body is a short Description plus Testing."
+context:
+  scaffold_script: setup.sh

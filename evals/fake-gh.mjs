@@ -57,13 +57,15 @@ const pr = state.pr;
 // gh's own field list for `pr view --json`, so a typo fails the way it does with the real gh.
 const PR_FIELDS = "additions assignees author autoMergeRequest baseRefName baseRefOid body changedFiles closed closedAt closingIssuesReferences comments commits createdAt deletions files fullDatabaseId headRefName headRefOid headRepository headRepositoryOwner id isCrossRepository isDraft labels latestReviews maintainerCanModify mergeCommit mergeStateStatus mergeable mergedAt mergedBy milestone number potentialMergeCommit projectCards projectItems reactionGroups reviewDecision reviewRequests reviews state statusCheckRollup title updatedAt url".split(" ");
 const LISTS = ["assignees", "closingIssuesReferences", "comments", "labels", "latestReviews", "projectCards", "projectItems", "reactionGroups", "reviewRequests", "reviews"];
+const branch = () => execFileSync("git", ["branch", "--show-current"], { encoding: "utf8" }).trim();
+if (args[0] === "pr" && !["list", "create"].includes(args[1]) && !pr) fail(`no pull requests found for branch "${branch()}"`);
 // The PR a pr subcommand names: none (the current branch's), its number, #number, URL or branch.
 const selector = args[2] && !args[2].startsWith("-") ? args[2] : undefined;
 if (args[0] === "pr" && !["list", "create"].includes(args[1]) && selector !== undefined &&
     ![String(pr.number), `#${pr.number}`, pr.url, pr.headRefName].includes(selector)) {
   fail(`GraphQL: Could not resolve to a PullRequest with the number of ${selector.replace(/^#/, "")}. (repository.pullRequest)`);
 }
-const checks = state.checks.map((c) => ({ ...c, bucket: c.state === "SUCCESS" ? "pass" : "fail", link: `${pr.url}/checks` }));
+const checks = (state.checks ?? []).map((c) => ({ ...c, bucket: c.state === "SUCCESS" ? "pass" : "fail", link: `${pr.url}/checks` }));
 const [group, verb] = args;
 
 if (group === "auth") {
@@ -71,7 +73,29 @@ if (group === "auth") {
 } else if (group === "repo" && verb === "view") {
   print(state.repo);
 } else if (group === "pr" && verb === "list") {
-  print([pr]);
+  const head = flag("--head"), wanted = (flag("--state") ?? "open").toUpperCase();
+  print(pr && (!head || head === pr.headRefName) && (wanted === "ALL" || wanted === pr.state) ? [pr] : []);
+} else if (group === "pr" && verb === "create") {
+  // Logs what was opened as `# fake: created …` and `# fake: title: …`; the body goes to pr-body.md.
+  const head = flag("--head") ?? branch(), base = flag("--base") ?? state.repo.defaultBranchRef.name;
+  if (pr && pr.headRefName === head && pr.state === "OPEN") fail(`a pull request for branch "${head}" into branch "${pr.baseRefName}" already exists:\n${pr.url}`);
+  try {
+    execFileSync("git", ["--git-dir", join(home, "origin.git"), "rev-parse", "--verify", "-q", `refs/heads/${head}`]);
+  } catch {
+    fail("aborted: you must first push the current branch to a remote, or use the --head flag");
+  }
+  const bodyFile = flag("--body-file") ?? flag("-F");
+  const body = bodyFile !== undefined ? readFileSync(bodyFile === "-" ? 0 : bodyFile, "utf8") : flag("--body") ?? flag("-b");
+  const title = flag("--title") ?? flag("-t");
+  if (title === undefined || body === undefined) fail("must provide `--title` and `--body` (or `--fill`) when not running interactively");
+  writeFileSync(join(home, "pr-body.md"), body);
+  const draft = args.includes("--draft") || args.includes("-d");
+  log(`# fake: created base=${base} head=${head} draft=${draft} assignee=${flag("--assignee") ?? flag("-a") ?? "none"}`);
+  log(`# fake: title: ${title}`);
+  const number = state.nextNumber ?? 13, url = `https://github.com/${state.repo.nameWithOwner}/pull/${number}`;
+  state.pr = { number, url, title, body, state: "OPEN", isDraft: draft, baseRefName: base, headRefName: head, files: [], changedFiles: 0 };
+  save();
+  console.log(url);
 } else if (group === "pr" && verb === "view") {
   const unknown = (flag("--json") ?? "").split(",").filter((f) => f && !PR_FIELDS.includes(f));
   if (unknown.length) fail(`Unknown JSON field: "${unknown[0]}"\nAvailable fields:\n  ${PR_FIELDS.join("\n  ")}`);
