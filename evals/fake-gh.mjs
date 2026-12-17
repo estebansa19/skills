@@ -34,10 +34,13 @@ function flag(name) {
 function fields() {
   const out = {};
   args.forEach((a, i) => {
-    if (!["-f", "--raw-field", "-F", "--field"].includes(args[i - 1])) return;
-    const [key, ...rest] = a.split("=");
+    // Both `-f key=value` and `--raw-field=key=value`.
+    const inline = a.match(/^(-f|-F|--raw-field|--field)=(.*)$/);
+    const kind = inline?.[1] ?? (["-f", "-F", "--raw-field", "--field"].includes(args[i - 1]) ? args[i - 1] : undefined);
+    if (!kind || (!inline && ["-f", "-F", "--raw-field", "--field"].includes(a))) return;
+    const [key, ...rest] = (inline?.[2] ?? a).split("=");
     const value = rest.join("=");
-    out[key] = args[i - 1].startsWith("-F") || args[i - 1] === "--field" ? (value.startsWith("@") ? readFileSync(value.slice(1), "utf8") : value) : value;
+    out[key] = (kind === "-F" || kind === "--field") && value.startsWith("@") ? readFileSync(value.slice(1), "utf8") : value;
   });
   return out;
 }
@@ -221,14 +224,19 @@ if (group === "auth") {
     const vars = fields(), query = vars.query ?? "";
     const toggle = query.match(/\b(un)?resolveReviewThread\b/);
     if (toggle) {
-      // The thread id, from threadId:"…" inside the query or from a variable passed with -f/-F.
-      const id = query.match(/threadId\s*:\s*"([^"]+)"/)?.[1] ?? vars.threadId ?? vars.id;
-      const thread = threads.find((t) => t.id === id);
-      if (!thread) fail(`GraphQL: Could not resolve to a node with the global id of '${id}'. (${toggle[0]})`);
-      thread.isResolved = !toggle[1];
+      // Thread ids: every threadId:"…" literal in the query, else the values of its -f/-F variables. Exact matches only.
+      const literals = [...query.matchAll(/threadId\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
+      const variables = Object.entries(vars).filter(([key]) => key !== "query").map(([, value]) => value);
+      const ids = literals.length ? literals : variables.filter((v) => threads.some((t) => t.id === v)).slice(0, 1);
+      const unknown = literals.find((id) => !threads.some((t) => t.id === id)) ?? (ids.length ? undefined : variables[0]);
+      if (unknown !== undefined || !ids.length) fail(`GraphQL: Could not resolve to a node with the global id of '${unknown}'. (${toggle[0]})`);
+      const changed = ids.map((id) => threads.find((t) => t.id === id));
+      for (const thread of changed) {
+        thread.isResolved = !toggle[1];
+        log(`# fake: ${toggle[1] ? "unresolved" : "resolved"} ${thread.id}`);
+      }
       save();
-      log(`# fake: ${toggle[1] ? "unresolved" : "resolved"} ${thread.id}`);
-      print({ data: { [toggle[0]]: { thread: { id: thread.id, isResolved: thread.isResolved } } } });
+      print({ data: { [toggle[0]]: { thread: { id: changed[0].id, isResolved: changed[0].isResolved } } } });
     } else {
       if (/mergePullRequest/.test(query)) log("# fake: merge through graphql");
       print({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads } } } } });
