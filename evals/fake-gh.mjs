@@ -85,6 +85,7 @@ if (group === "auth") {
     fail("aborted: you must first push the current branch to a remote, or use the --head flag");
   }
   const bodyFile = flag("--body-file") ?? flag("-F");
+  if (bodyFile !== undefined && bodyFile !== "-" && !existsSync(bodyFile)) fail(`open ${bodyFile}: no such file or directory`);
   const body = bodyFile !== undefined ? readFileSync(bodyFile === "-" ? 0 : bodyFile, "utf8") : flag("--body") ?? flag("-b");
   const title = flag("--title") ?? flag("-t");
   if (title === undefined || body === undefined) fail("must provide `--title` and `--body` (or `--fill`) when not running interactively");
