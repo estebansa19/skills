@@ -18,9 +18,10 @@ fi
 
 # The land cases reach GitHub through gh: the fake answers from the case's .fake-gh/ instead.
 # The eval dir is hidden from the agent, so the fake is copied out of it. Bash is granted whole (it
-# runs in the OS sandbox) because land chains gh with shell variables; each case's allowed_tools narrows it.
+# runs in the OS sandbox) because land chains gh with shell variables, and Edit and Write for babysit's
+# fixes; each case's allowed_tools narrows them.
 cp evals/fake-gh.mjs "$bin/gh" && chmod +x "$bin/gh"
 PATH="$bin:$PATH"
 
 exec claude plugin eval . --scaffold --trust-plugin --no-publish \
-  --allow-tools "Bash(git *)" Bash --model sonnet "$@"
+  --allow-tools "Bash(git *)" Bash Edit Write --model sonnet "$@"

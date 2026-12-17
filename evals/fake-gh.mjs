@@ -146,8 +146,12 @@ if (group === "auth") {
 } else if (group === "pr" && verb === "checkout") {
   execFileSync("git", ["switch", pr.headRefName], { stdio: "ignore" });
   console.log(`Switched to branch '${pr.headRefName}'`);
+} else if (group === "run" && verb === "list") {
+  const all = [...(state.ciRuns ?? []), ...Object.entries(state.runs ?? {}).map(([id, r]) => ({ id, ...r }))];
+  print(all.map((r) => ({ databaseId: Number(r.id), status: "completed", conclusion: r.ok ? "success" : "failure", headBranch: pr.headRefName, headSha: r.sha ?? pr.headRefOid, name: "CI", workflowName: "CI", event: "pull_request", attempt: r.attempt ?? 1 })));
 } else if (group === "run" && (verb === "view" || verb === "rerun")) {
   const id = args[2] && !args[2].startsWith("-") ? args[2] : undefined;
+  if (id === undefined) fail("run or job ID required when not running interactively");
   const run = findRun(id);
   if (!run) fail(`could not find any workflow run with ID ${id}`);
   if (verb === "rerun") {
@@ -160,6 +164,8 @@ if (group === "auth") {
   } else if (flag("--json") !== undefined) {
     const conclusion = run.ok ? "success" : "failure";
     print({ databaseId: Number(id), status: "completed", conclusion, attempt: run.attempt ?? 1, headSha: run.sha ?? pr.headRefOid, headBranch: pr.headRefName, name: "CI", workflowName: "CI", displayTitle: pr.title, event: "pull_request", url: runLink(id).replace(/\/job\/1$/, ""), createdAt: "2026-12-16T15:00:00Z", updatedAt: "2026-12-16T15:01:02Z", jobs: [{ name: "test", status: "completed", conclusion, databaseId: 1 }] });
+  } else if (args.includes("--log-failed") && run.ok) {
+    // A passing run has no failed steps to show.
   } else if (args.includes("--log-failed") || args.includes("--log")) {
     console.log(run.log.trimEnd().split("\n").map((line) => `test\tRun tests\t${line}`).join("\n"));
   } else {
@@ -203,18 +209,26 @@ if (group === "auth") {
   if (path === "graphql") {
     const query = args.join(" ");
     if (/resolveReviewThread/.test(query)) {
-      for (const t of threads.filter((t) => query.includes(t.id))) t.isResolved = true;
+      const thread = threads.find((t) => query.includes(t.id));
+      if (!thread) fail("GraphQL: Could not resolve to a node with the global id of the thread. (resolveReviewThread)");
+      thread.isResolved = true;
       save();
-      log("# fake: resolved a thread");
+      log(`# fake: resolved ${thread.id}`);
+      print({ data: { resolveReviewThread: { thread: { id: thread.id, isResolved: true } } } });
+    } else {
+      if (/mergePullRequest/.test(query)) log("# fake: merge through graphql");
+      print({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads } } } } });
     }
-    if (/mergePullRequest/.test(query)) log("# fake: merge through graphql");
-    print({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads } } } } });
   } else if (path === "user") {
     print({ login: "eval" });
   } else if (reply) {
-    // The reply body comes from --input (JSON with a body) or -f body=…; it is kept in replies.md.
+    // The reply body comes from --input (JSON with a body), -f body=… or -F body=@file; it is kept in replies.md.
+    if (!threads.some((t) => t.comments.nodes.some((c) => String(c.databaseId) === reply[1]))) fail("gh: Not Found (HTTP 404)");
     const input = flag("--input");
-    const body = input !== undefined ? JSON.parse(readFileSync(input === "-" ? 0 : input, "utf8")).body : (flag("-f") ?? flag("--raw-field") ?? "").replace(/^body=/, "");
+    const field = [flag("-f"), flag("--raw-field"), flag("-F"), flag("--field")].find((v) => v?.startsWith("body="))?.slice(5);
+    const body = input !== undefined ? JSON.parse(readFileSync(input === "-" ? 0 : input, "utf8")).body
+      : field?.startsWith("@") && flag("-F") !== undefined ? readFileSync(field.slice(1), "utf8") : field;
+    if (typeof body !== "string" || !body.trim()) fail("gh: Validation Failed (HTTP 422)\nbody wasn't supplied");
     appendFileSync(join(home, "replies.md"), `## reply to ${reply[1]}\n\n${body}\n\n`);
     log(`# fake: replied ${reply[1]}`);
     print({ id: 900, body });
