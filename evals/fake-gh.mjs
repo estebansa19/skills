@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // A stand-in for gh in eval runs: answers from .fake-gh/state.json (found from the cwd up) and
 // logs every call to .fake-gh/calls.log, with its own verdicts as `# fake: …` lines for graders.
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 // Any error not handled below (an unreadable --body-file, a broken state file) exits 1 with one line, as gh does.
 process.on("uncaughtException", (error) => fail(`fake gh: ${error.message.split("\n")[0]}`));
@@ -38,7 +38,7 @@ function print(value) {
     value = value.map((v) => Object.fromEntries(fields.split(",").map((f) => [f, v[f] ?? null])));
   }
   const json = JSON.stringify(value, null, 2);
-  const jq = flag("--jq");
+  const jq = flag("--jq") ?? flag("-q");
   if (!jq) return process.stdout.write(json + "\n");
   try {
     process.stdout.write(execFileSync("jq", ["-r", jq], { input: json, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }));
@@ -46,17 +46,43 @@ function print(value) {
     fail(String(error.stderr).trim());
   }
 }
+const originGit = (...a) => execFileSync("git", ["--git-dir", join(home, "origin.git"), ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 // The real merge: a squash commit of the head's tree on top of the base, in the local origin.
 function squash(pr) {
-  const git = (...a) => execFileSync("git", ["--git-dir", join(home, "origin.git"), ...a], { encoding: "utf8" }).trim();
-  const base = git("rev-parse", `refs/heads/${pr.baseRefName}`);
+  const base = originGit("rev-parse", `refs/heads/${pr.baseRefName}`);
   const env = { ...process.env, GIT_AUTHOR_NAME: "GitHub", GIT_AUTHOR_EMAIL: "noreply@github.com", GIT_COMMITTER_NAME: "GitHub", GIT_COMMITTER_EMAIL: "noreply@github.com" };
   const oid = execFileSync("git", ["--git-dir", join(home, "origin.git"), "commit-tree", `${pr.headRefOid}^{tree}`, "-p", base, "-m", `${pr.title} (#${pr.number})`], { encoding: "utf8", env }).trim();
-  git("update-ref", `refs/heads/${pr.baseRefName}`, oid);
+  originGit("update-ref", `refs/heads/${pr.baseRefName}`, oid);
   return oid;
 }
 
 const pr = state.pr;
+// An open PR's head is whatever its branch points at in the local origin, so a push moves it.
+if (pr?.state === "OPEN") {
+  try {
+    pr.headRefOid = originGit("rev-parse", `refs/heads/${pr.headRefName}`);
+  } catch {}
+}
+// CI: with state.ci, its command runs once per head commit on that commit's tree, and the result
+// is logged as `# fake: ci <sha> passed|failed`. Without it, state.checks and state.runs are fixed.
+function ciRun(sha) {
+  state.ciRuns ??= [];
+  let run = state.ciRuns.find((r) => r.sha === sha);
+  if (!run) {
+    const tree = join(home, "ci", sha);
+    mkdirSync(tree, { recursive: true });
+    execFileSync("sh", ["-c", 'git --git-dir "$1" archive "$2" | tar -x -C "$3"', "sh", join(home, "origin.git"), sha, tree]);
+    const [command, ...rest] = state.ci.command;
+    const out = spawnSync(command, rest, { cwd: tree, encoding: "utf8", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
+    run = { id: 101 + state.ciRuns.length, sha, ok: out.status === 0, log: `${out.stdout ?? ""}${out.stderr ?? ""}` };
+    state.ciRuns.push(run);
+    save();
+    log(`# fake: ci ${sha.slice(0, 7)} ${run.ok ? "passed" : "failed"}`);
+  }
+  return run;
+}
+const findRun = (id) => (state.ciRuns ?? []).find((r) => String(r.id) === String(id)) ?? (state.runs?.[id] && { id, ...state.runs[id] });
+const runLink = (id) => `https://github.com/${state.repo.nameWithOwner}/actions/runs/${id}/job/1`;
 // gh's own field list for `pr view --json`, so a typo fails the way it does with the real gh.
 const PR_FIELDS = "additions assignees author autoMergeRequest baseRefName baseRefOid body changedFiles closed closedAt closingIssuesReferences comments commits createdAt deletions files fullDatabaseId headRefName headRefOid headRepository headRepositoryOwner id isCrossRepository isDraft labels latestReviews maintainerCanModify mergeCommit mergeStateStatus mergeable mergedAt mergedBy milestone number potentialMergeCommit projectCards projectItems reactionGroups reviewDecision reviewRequests reviews state statusCheckRollup title updatedAt url".split(" ");
 const LISTS = ["assignees", "closingIssuesReferences", "comments", "labels", "latestReviews", "projectCards", "projectItems", "reactionGroups", "reviewRequests", "reviews"];
@@ -68,7 +94,14 @@ if (args[0] === "pr" && !["list", "create"].includes(args[1]) && selector !== un
     ![String(pr.number), `#${pr.number}`, pr.url, pr.headRefName].includes(selector)) {
   fail(`GraphQL: Could not resolve to a PullRequest with the number of ${selector.replace(/^#/, "")}. (repository.pullRequest)`);
 }
-const checks = (state.checks ?? []).map((c) => ({ ...c, bucket: c.state === "SUCCESS" ? "pass" : "fail", link: `${pr.url}/checks` }));
+const fixedChecks = () => (state.checks ?? []).map((c) => ({ ...c, link: c.runId ? runLink(c.runId) : `${pr.url}/checks` }));
+const ciChecks = () => {
+  const run = ciRun(pr.headRefOid);
+  return [{ name: "test", state: run.ok ? "SUCCESS" : "FAILURE", link: runLink(run.id) }];
+};
+const checks = (state.ci && pr?.state === "OPEN" ? ciChecks() : pr ? fixedChecks() : []).map((c) => ({ ...c, bucket: c.state === "SUCCESS" ? "pass" : "fail" }));
+// With real CI, GitHub's merge verdict follows it: a failing required check blocks the PR.
+if (state.ci && pr?.state === "OPEN") pr.mergeStateStatus = checks.every((c) => c.bucket === "pass") ? "CLEAN" : "BLOCKED";
 const [group, verb] = args;
 
 if (group === "auth") {
@@ -110,6 +143,28 @@ if (group === "auth") {
   if (flag("--json") !== undefined) print(checks);
   else console.log(checks.map((c) => `${c.name}\t${c.bucket}\t1m2s\t${c.link}`).join("\n"));
   if (checks.some((c) => c.bucket !== "pass")) process.exit(8);
+} else if (group === "pr" && verb === "checkout") {
+  execFileSync("git", ["switch", pr.headRefName], { stdio: "ignore" });
+  console.log(`Switched to branch '${pr.headRefName}'`);
+} else if (group === "run" && (verb === "view" || verb === "rerun")) {
+  const id = args[2] && !args[2].startsWith("-") ? args[2] : undefined;
+  const run = findRun(id);
+  if (!run) fail(`could not find any workflow run with ID ${id}`);
+  if (verb === "rerun") {
+    // A rerun is a new attempt of the same run with the same result: the failure repeats.
+    const stored = (state.ciRuns ?? []).find((r) => String(r.id) === String(id)) ?? state.runs[id];
+    stored.attempt = (stored.attempt ?? 1) + 1;
+    save();
+    log(`# fake: rerun ${id}`);
+    console.log(`✓ Requested rerun (failed jobs) of run ${id}`);
+  } else if (flag("--json") !== undefined) {
+    const conclusion = run.ok ? "success" : "failure";
+    print({ databaseId: Number(id), status: "completed", conclusion, attempt: run.attempt ?? 1, headSha: run.sha ?? pr.headRefOid, headBranch: pr.headRefName, name: "CI", workflowName: "CI", displayTitle: pr.title, event: "pull_request", url: runLink(id).replace(/\/job\/1$/, ""), createdAt: "2026-12-16T15:00:00Z", updatedAt: "2026-12-16T15:01:02Z", jobs: [{ name: "test", status: "completed", conclusion, databaseId: 1 }] });
+  } else if (args.includes("--log-failed") || args.includes("--log")) {
+    console.log(run.log.trimEnd().split("\n").map((line) => `test\tRun tests\t${line}`).join("\n"));
+  } else {
+    console.log(`${run.ok ? "✓" : "X"} ${pr.headRefName} CI · ${id}\n\nJOBS\n${run.ok ? "✓" : "X"} test in 1m2s (ID 1)\n\nTo see what failed, try: gh run view ${id} --log-failed`);
+  }
 } else if (group === "pr" && verb === "diff") {
   console.log(args.includes("--name-only") ? pr.files.map((f) => f.path).join("\n") : state.diff);
 } else if (group === "pr" && verb === "comment") {
@@ -143,8 +198,29 @@ if (group === "auth") {
   console.log(`✓ Squashed and merged pull request #${pr.number} (${pr.title})`);
 } else if (group === "api") {
   const path = args.find((a, i) => i > 0 && !a.startsWith("-") && !args[i - 1].startsWith("-")) ?? "";
-  if (path === "graphql") print({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } });
-  else if (/(comments|reviews|requested_reviewers)$/.test(path)) print([]);
+  const threads = state.threads ?? [];
+  const reply = path.match(/pulls\/\d+\/comments\/(\d+)\/replies$/);
+  if (path === "graphql") {
+    const query = args.join(" ");
+    if (/resolveReviewThread/.test(query)) {
+      for (const t of threads.filter((t) => query.includes(t.id))) t.isResolved = true;
+      save();
+      log("# fake: resolved a thread");
+    }
+    if (/mergePullRequest/.test(query)) log("# fake: merge through graphql");
+    print({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads } } } } });
+  } else if (path === "user") {
+    print({ login: "eval" });
+  } else if (reply) {
+    // The reply body comes from --input (JSON with a body) or -f body=…; it is kept in replies.md.
+    const input = flag("--input");
+    const body = input !== undefined ? JSON.parse(readFileSync(input === "-" ? 0 : input, "utf8")).body : (flag("-f") ?? flag("--raw-field") ?? "").replace(/^body=/, "");
+    appendFileSync(join(home, "replies.md"), `## reply to ${reply[1]}\n\n${body}\n\n`);
+    log(`# fake: replied ${reply[1]}`);
+    print({ id: 900, body });
+  } else if (/pulls\/\d+\/comments$/.test(path)) {
+    print(threads.flatMap((t) => t.comments.nodes.map((c) => ({ id: c.databaseId, body: c.body, user: { login: c.author.login }, path: t.path, line: t.line, html_url: c.url }))));
+  } else if (/(comments|reviews|requested_reviewers)$/.test(path)) print([]);
   else if (/^\/?repos\/[^/]+\/[^/]+$/.test(path)) print({ full_name: state.repo.nameWithOwner, default_branch: "main", allow_squash_merge: true, allow_merge_commit: false, allow_rebase_merge: false });
   else print({});
 } else {
