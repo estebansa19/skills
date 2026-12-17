@@ -33,9 +33,9 @@ git diff "origin/$BASE...HEAD"        # file by file when the stat is large
 
 ## Step 3 — Write the draft
 
-**Title:** the commit rule. If the branch starts with a ticket key,
-`EE-1234: fix duplicate welcome email`; otherwise Conventional Commits, `type(scope): summary`.
-Under 72 characters.
+**Title:** the commit rule. If the branch starts with a ticket key, alone or after a `type/`
+segment (`EE-1234-…`, `feat/ee-1234-…`): `EE-1234: fix duplicate welcome email`, with the key
+uppercased; otherwise Conventional Commits, `type(scope): summary`. Under 72 characters.
 
 **Body:** fill `.github/pull_request_template.md` (or `.github/PULL_REQUEST_TEMPLATE.md`) when
 the repo has one. Read it with your file tool, since it may not exist. Match each section by
