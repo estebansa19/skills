@@ -232,6 +232,8 @@ them: run a skill's cases before and after changing it.
 - Grade what the run left behind, not what it says: `commit` reads `.git/COMMIT_EDITMSG`.
 - One grader per defect. A grader that fails for another grader's reason inflates Δ.
 - Test a grader's regex against messages that should pass and fail before trusting a score.
+- A skill that calls GitHub talks to `evals/fake-gh.mjs` instead, which `run.sh` puts on PATH: the
+  case's setup writes `.fake-gh/state.json`, and graders read `.fake-gh/calls.log` (see `evals/land/`).
 
 ## Checklist before committing
 
