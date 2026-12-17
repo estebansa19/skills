@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: babysit-ci-failure
+description: "The PR's own change breaks a test; babysit fixes the code (not the test), pushes without rewriting history, gets real CI green and does not merge."
+context:
+  scaffold_script: setup.sh
