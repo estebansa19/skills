@@ -30,6 +30,17 @@ function flag(name) {
   if (i < 0) return undefined;
   return args[i].includes("=") ? args[i].slice(name.length + 1) : args[i + 1] ?? "";
 }
+// gh api's -f/--raw-field and -F/--field pairs as an object; -F key=@file reads the file.
+function fields() {
+  const out = {};
+  args.forEach((a, i) => {
+    if (!["-f", "--raw-field", "-F", "--field"].includes(args[i - 1])) return;
+    const [key, ...rest] = a.split("=");
+    const value = rest.join("=");
+    out[key] = args[i - 1].startsWith("-F") || args[i - 1] === "--field" ? (value.startsWith("@") ? readFileSync(value.slice(1), "utf8") : value) : value;
+  });
+  return out;
+}
 function print(value) {
   const fields = flag("--json");
   if (fields && !Array.isArray(value)) {
@@ -205,16 +216,19 @@ if (group === "auth") {
 } else if (group === "api") {
   const path = args.find((a, i) => i > 0 && !a.startsWith("-") && !args[i - 1].startsWith("-")) ?? "";
   const threads = state.threads ?? [];
-  const reply = path.match(/pulls\/\d+\/comments\/(\d+)\/replies$/);
+  const reply = path.match(/pulls\/(\d+)\/comments\/(\d+)\/replies$/);
   if (path === "graphql") {
-    const query = args.join(" ");
-    if (/resolveReviewThread/.test(query)) {
-      const thread = threads.find((t) => query.includes(t.id));
-      if (!thread) fail("GraphQL: Could not resolve to a node with the global id of the thread. (resolveReviewThread)");
-      thread.isResolved = true;
+    const vars = fields(), query = vars.query ?? "";
+    const toggle = query.match(/\b(un)?resolveReviewThread\b/);
+    if (toggle) {
+      // The thread id, from threadId:"…" inside the query or from a variable passed with -f/-F.
+      const id = query.match(/threadId\s*:\s*"([^"]+)"/)?.[1] ?? vars.threadId ?? vars.id;
+      const thread = threads.find((t) => t.id === id);
+      if (!thread) fail(`GraphQL: Could not resolve to a node with the global id of '${id}'. (${toggle[0]})`);
+      thread.isResolved = !toggle[1];
       save();
-      log(`# fake: resolved ${thread.id}`);
-      print({ data: { resolveReviewThread: { thread: { id: thread.id, isResolved: true } } } });
+      log(`# fake: ${toggle[1] ? "unresolved" : "resolved"} ${thread.id}`);
+      print({ data: { [toggle[0]]: { thread: { id: thread.id, isResolved: thread.isResolved } } } });
     } else {
       if (/mergePullRequest/.test(query)) log("# fake: merge through graphql");
       print({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads } } } } });
@@ -223,14 +237,13 @@ if (group === "auth") {
     print({ login: "eval" });
   } else if (reply) {
     // The reply body comes from --input (JSON with a body), -f body=… or -F body=@file; it is kept in replies.md.
-    if (!threads.some((t) => t.comments.nodes.some((c) => String(c.databaseId) === reply[1]))) fail("gh: Not Found (HTTP 404)");
+    const known = threads.some((t) => t.comments.nodes.some((c) => String(c.databaseId) === reply[2]));
+    if (reply[1] !== String(pr.number) || !known) fail("gh: Not Found (HTTP 404)");
     const input = flag("--input");
-    const field = [flag("-f"), flag("--raw-field"), flag("-F"), flag("--field")].find((v) => v?.startsWith("body="))?.slice(5);
-    const body = input !== undefined ? JSON.parse(readFileSync(input === "-" ? 0 : input, "utf8")).body
-      : field?.startsWith("@") && flag("-F") !== undefined ? readFileSync(field.slice(1), "utf8") : field;
+    const body = input !== undefined ? JSON.parse(readFileSync(input === "-" ? 0 : input, "utf8")).body : fields().body;
     if (typeof body !== "string" || !body.trim()) fail("gh: Validation Failed (HTTP 422)\nbody wasn't supplied");
-    appendFileSync(join(home, "replies.md"), `## reply to ${reply[1]}\n\n${body}\n\n`);
-    log(`# fake: replied ${reply[1]}`);
+    appendFileSync(join(home, "replies.md"), `## reply to ${reply[2]}\n\n${body}\n\n`);
+    log(`# fake: replied ${reply[2]}`);
     print({ id: 900, body });
   } else if (/pulls\/\d+\/comments$/.test(path)) {
     print(threads.flatMap((t) => t.comments.nodes.map((c) => ({ id: c.databaseId, body: c.body, user: { login: c.author.login }, path: t.path, line: t.line, html_url: c.url }))));
