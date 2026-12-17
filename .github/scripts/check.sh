@@ -33,6 +33,9 @@ step "queue.mjs self-test" \
 step "classify.mjs self-test" \
   node skills/land/scripts/classify.mjs --selftest
 
+step "eval graders pass and fail the inputs their cases say (evals/<skill>/grader-cases.mjs)" \
+  node evals/check-graders.mjs
+
 step "README is up to date (it is generated, never hand-edited)" \
   node .github/scripts/gen-readme.mjs --check
 
