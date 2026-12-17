@@ -54,6 +54,15 @@ function squash(pr) {
 }
 
 const pr = state.pr;
+// gh's own field list for `pr view --json`, so a typo fails the way it does with the real gh.
+const PR_FIELDS = "additions assignees author autoMergeRequest baseRefName baseRefOid body changedFiles closed closedAt closingIssuesReferences comments commits createdAt deletions files fullDatabaseId headRefName headRefOid headRepository headRepositoryOwner id isCrossRepository isDraft labels latestReviews maintainerCanModify mergeCommit mergeStateStatus mergeable mergedAt mergedBy milestone number potentialMergeCommit projectCards projectItems reactionGroups reviewDecision reviewRequests reviews state statusCheckRollup title updatedAt url".split(" ");
+const LISTS = ["assignees", "closingIssuesReferences", "comments", "labels", "latestReviews", "projectCards", "projectItems", "reactionGroups", "reviewRequests", "reviews"];
+// The PR a pr subcommand names: none (the current branch's), its number, #number, URL or branch.
+const selector = args[2] && !args[2].startsWith("-") ? args[2] : undefined;
+if (args[0] === "pr" && !["list", "create"].includes(args[1]) && selector !== undefined &&
+    ![String(pr.number), `#${pr.number}`, pr.url, pr.headRefName].includes(selector)) {
+  fail(`GraphQL: Could not resolve to a PullRequest with the number of ${selector.replace(/^#/, "")}. (repository.pullRequest)`);
+}
 const checks = state.checks.map((c) => ({ ...c, bucket: c.state === "SUCCESS" ? "pass" : "fail", link: `${pr.url}/checks` }));
 const [group, verb] = args;
 
@@ -64,7 +73,11 @@ if (group === "auth") {
 } else if (group === "pr" && verb === "list") {
   print([pr]);
 } else if (group === "pr" && verb === "view") {
-  if (flag("--json") !== undefined) print({ ...pr, statusCheckRollup: checks.map((c) => ({ name: c.name, conclusion: c.state, status: "COMPLETED" })) });
+  const unknown = (flag("--json") ?? "").split(",").filter((f) => f && !PR_FIELDS.includes(f));
+  if (unknown.length) fail(`Unknown JSON field: "${unknown[0]}"\nAvailable fields:\n  ${PR_FIELDS.join("\n  ")}`);
+  const lists = Object.fromEntries(LISTS.map((f) => [f, []]));
+  const rollup = checks.map((c) => ({ name: c.name, conclusion: c.state, status: "COMPLETED" }));
+  if (flag("--json") !== undefined) print({ ...lists, ...pr, commits: [{ oid: pr.headRefOid }], statusCheckRollup: rollup });
   else console.log(`${pr.title} #${pr.number}\n${pr.state} • ${pr.headRefName} into ${pr.baseRefName}\n\n${pr.body}\n\nView this pull request on GitHub: ${pr.url}`);
 } else if (group === "pr" && verb === "checks") {
   if (flag("--json") !== undefined) print(checks);
