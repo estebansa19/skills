@@ -5,6 +5,9 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
 
+// Any error not handled below (an unreadable --body-file, a broken state file) exits 1 with one line, as gh does.
+process.on("uncaughtException", (error) => fail(`fake gh: ${error.message.split("\n")[0]}`));
+
 let dir = process.cwd();
 while (!existsSync(join(dir, ".fake-gh/state.json"))) {
   if (dirname(dir) === dir) fail("fake gh: no .fake-gh/state.json above the working directory");
@@ -85,7 +88,6 @@ if (group === "auth") {
     fail("aborted: you must first push the current branch to a remote, or use the --head flag");
   }
   const bodyFile = flag("--body-file") ?? flag("-F");
-  if (bodyFile !== undefined && bodyFile !== "-" && !existsSync(bodyFile)) fail(`open ${bodyFile}: no such file or directory`);
   const body = bodyFile !== undefined ? readFileSync(bodyFile === "-" ? 0 : bodyFile, "utf8") : flag("--body") ?? flag("-b");
   const title = flag("--title") ?? flag("-t");
   if (title === undefined || body === undefined) fail("must provide `--title` and `--body` (or `--fill`) when not running interactively");
