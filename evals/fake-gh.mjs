@@ -36,7 +36,12 @@ function print(value) {
   }
   const json = JSON.stringify(value, null, 2);
   const jq = flag("--jq");
-  process.stdout.write(jq ? execFileSync("jq", ["-r", jq], { input: json, encoding: "utf8" }) : json + "\n");
+  if (!jq) return process.stdout.write(json + "\n");
+  try {
+    process.stdout.write(execFileSync("jq", ["-r", jq], { input: json, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }));
+  } catch (error) {
+    fail(String(error.stderr).trim());
+  }
 }
 // The real merge: a squash commit of the head's tree on top of the base, in the local origin.
 function squash(pr) {
@@ -74,6 +79,7 @@ if (group === "auth") {
   save();
   console.log(`✓ Pull request #${pr.number} is marked as "ready for review"`);
 } else if (group === "pr" && verb === "merge") {
+  if (pr.state !== "OPEN") fail(`X Pull request #${pr.number} (${pr.title}) was already merged`);
   const expected = flag("--match-head-commit");
   if (expected === undefined) log("# fake: unguarded merge");
   if (state.moveHeadOnMerge) {
