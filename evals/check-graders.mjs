@@ -19,14 +19,18 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const work = mkdtempSync(join(tmpdir(), "check-graders-"));
 process.on("exit", () => rmSync(work, { recursive: true, force: true }));
 const failures = [];
+// What the harness and the setups run with, as in a real eval. Inheriting more is not safe: in a git hook
+// GIT_DIR names the real repo, and a setup's git init and commit would land there.
+const home = join(work, "home");
+mkdirSync(home);
+const env = { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude") };
 
 // The harness reads the graders, so this script never disagrees with it about what they say. It loads a copy
 // of the suite whose setups all fail, with no credentials: every case is validated and none reaches a model.
 // A case that stops anywhere else (no setup.sh, say) fails the check, because the harness gives up on the
 // rest of the suite after a few of those.
 function loadSuite() {
-  const copy = join(work, "plugin"), home = join(work, "home"), report = join(work, "report.json");
-  mkdirSync(home);
+  const copy = join(work, "plugin"), report = join(work, "report.json");
   cpSync(join(root, ".claude-plugin"), join(copy, ".claude-plugin"), { recursive: true });
   cpSync(join(root, "evals"), join(copy, "evals"), {
     recursive: true,
@@ -41,7 +45,7 @@ function loadSuite() {
   }
   const run = spawnSync("claude", ["plugin", "eval", ".", "--scaffold", "--trust-plugin", "--no-publish", "--ablation", "none",
     "--runs", "1", "-j", "8", "--output-dir", join(work, "results"), "--json", report],
-    { cwd: copy, encoding: "utf8", timeout: 60_000, env: { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude") } });
+    { cwd: copy, encoding: "utf8", timeout: 60_000, env });
   const output = `${run.stdout ?? ""}${run.stderr ?? ""}${run.error?.message ?? ""}`;
   failures.push(...output.split("\n").filter((line) => line.startsWith("✗") || line.startsWith("Couldn't load")).map((line) => line.replace(/\S*\/plugin\/evals\//, "evals/")));
   if (existsSync(report)) {
@@ -62,7 +66,7 @@ const setups = new Map();
 function setupFile(dir, path) {
   if (!setups.has(dir)) {
     const workspace = mkdtempSync(join(work, "setup-"));
-    execFileSync("bash", [join(root, dir, "setup.sh")], { cwd: workspace, stdio: "ignore" });
+    execFileSync("bash", [join(root, dir, "setup.sh")], { cwd: workspace, env, stdio: "ignore" });
     setups.set(dir, workspace);
   }
   return readFileSync(join(setups.get(dir), path), "utf8");
@@ -124,6 +128,8 @@ for (const { dir, graders } of loadSuite()) {
 for (const [skill, { expect }] of fixtures) {
   for (const name of Object.keys(expect)) if (!tested.has(`${skill}/${name}`)) failures.push(`${skill}/${name}: cases for a grader that was not loaded`);
 }
+
+if (tested.size === 0) failures.push("no graders were tested");
 
 if (failures.length) {
   console.log(failures.map((failure) => `  FAIL  ${failure}`).join("\n"));
