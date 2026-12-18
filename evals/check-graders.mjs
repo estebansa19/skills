@@ -10,9 +10,9 @@
 // the target file as the case's setup.sh left it.
 // Every such grader needs an input that passes and one that fails: it is not trusted until it is tested.
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -22,20 +22,37 @@ const failures = [];
 
 // The harness reads the graders, so this script never disagrees with it about what they say. It loads a copy
 // of the suite whose setups all fail, with no credentials: every case is validated and none reaches a model.
+// A case that stops anywhere else (no setup.sh, say) fails the check, because the harness gives up on the
+// rest of the suite after a few of those.
 function loadSuite() {
   const copy = join(work, "plugin"), home = join(work, "home"), report = join(work, "report.json");
   mkdirSync(home);
   cpSync(join(root, ".claude-plugin"), join(copy, ".claude-plugin"), { recursive: true });
-  cpSync(join(root, "evals"), join(copy, "evals"), { recursive: true, filter: (path) => basename(path) !== "results" });
+  cpSync(join(root, "evals"), join(copy, "evals"), {
+    recursive: true,
+    filter(path) {
+      if (!lstatSync(path).isSymbolicLink()) return basename(path) !== "results";
+      failures.push(`${relative(root, path)}: is a symlink, and the copy would write through it`);
+      return false;
+    },
+  });
   for (const path of readdirSync(join(copy, "evals"), { recursive: true }).filter((p) => p.endsWith(".sh"))) {
     writeFileSync(join(copy, "evals", path), "#!/bin/sh\nexit 1\n");
   }
   const run = spawnSync("claude", ["plugin", "eval", ".", "--scaffold", "--trust-plugin", "--no-publish", "--ablation", "none",
     "--runs", "1", "-j", "8", "--output-dir", join(work, "results"), "--json", report],
-    { cwd: copy, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude") } });
+    { cwd: copy, encoding: "utf8", timeout: 60_000, env: { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude") } });
   const output = `${run.stdout ?? ""}${run.stderr ?? ""}${run.error?.message ?? ""}`;
   failures.push(...output.split("\n").filter((line) => line.startsWith("✗") || line.startsWith("Couldn't load")).map((line) => line.replace(/\S*\/plugin\/evals\//, "evals/")));
-  if (existsSync(report)) return JSON.parse(readFileSync(report, "utf8")).cases;
+  if (existsSync(report)) {
+    const { cases, partial } = JSON.parse(readFileSync(report, "utf8"));
+    if (partial) failures.push("the harness stopped before it had loaded every case");
+    for (const { dir, arms } of cases) {
+      const error = arms.with[0]?.error ?? "no run";
+      if (!error.startsWith("scaffold failed (exit 1)")) failures.push(`${dir}: needs a setup.sh named in case.yaml, so it stops before a model: ${error}`);
+    }
+    return cases;
+  }
   failures.push(`claude plugin eval could not load the suite:\n${output}`);
   return [];
 }
@@ -59,20 +76,28 @@ function passes({ type, config }, input) {
     return hits >= (config.min ?? 1) && hits <= (config.max ?? Infinity);
   }
   if (input === null) return false; // a target file that does not exist fails even not_contains
-  const { pattern, flags, match } = config;
+  const { pattern, flags, match, target } = config;
+  if (target.path) input = input.replace(/^\uFEFF/, ""); // the harness drops a file's byte order mark
   if (match.startsWith("count:")) return [...input.matchAll(new RegExp(pattern, flags.includes("g") ? flags : `${flags}g`))].length === Number(match.slice(6));
   return new RegExp(pattern, flags).test(input) === (match === "contains");
 }
 
 let verdicts = 0;
 const fixtures = new Map(), tested = new Set();
+for (const skill of readdirSync(join(root, "evals"))) {
+  const file = join(root, "evals", skill, "grader-cases.mjs");
+  if (!existsSync(file)) continue;
+  try {
+    const { inputs, expect } = await import(pathToFileURL(file));
+    if (!inputs || !expect) throw new Error("must export inputs and expect");
+    fixtures.set(skill, { inputs, expect });
+  } catch (error) {
+    failures.push(`evals/${skill}/grader-cases.mjs: ${error.message}`);
+  }
+}
 for (const { dir, graders } of loadSuite()) {
   const [, skill, ...rest] = dir.split("/");
-  if (!fixtures.has(skill)) {
-    const file = join(root, "evals", skill, "grader-cases.mjs");
-    fixtures.set(skill, existsSync(file) ? await import(pathToFileURL(file)) : { inputs: {}, expect: {} });
-  }
-  const { inputs, expect } = fixtures.get(skill);
+  const { inputs, expect } = fixtures.get(skill) ?? { inputs: {}, expect: {} };
   for (const grader of graders.filter(({ type }) => type === "regex" || type === "tool_used")) {
     const name = `${rest.join("/")}/${grader.name}`, { config } = grader;
     tested.add(`${skill}/${name}`);
@@ -86,6 +111,8 @@ for (const { dir, graders } of loadSuite()) {
         let input = inputs[target]?.[label];
         if (input === undefined) throw new Error(`no such input for ${target}`);
         if (typeof input === "function") input = input(setupFile(dir, target));
+        const calls = grader.type === "tool_used" ? [input].flat() : [input];
+        if (input !== null && !calls.every((text) => typeof text === "string")) throw new Error("the input must be text");
         verdicts++;
         if (passes(grader, input) !== Boolean(want)) throw new Error(`should ${want ? "pass" : "fail"}`);
       } catch (error) {
