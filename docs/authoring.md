@@ -231,7 +231,9 @@ them: run a skill's cases before and after changing it.
 - The prompt is what a user would type (`commit this`), never the skill's name or the rule under test.
 - Grade what the run left behind, not what it says: `commit` reads `.git/COMMIT_EDITMSG`.
 - One grader per defect. A grader that fails for another grader's reason inflates Δ.
-- Test a grader's regex against messages that should pass and fail before trusting a score.
+- Give every regex and `tool_used` grader cases in `evals/<skill>/grader-cases.mjs`: inputs that should
+  pass and inputs that should fail. `node evals/check-graders.mjs` (part of `check.sh`) runs them with no
+  model call, and fails a grader the harness refuses or one without both kinds of input. Try each input in every position it can take, not just the first.
 - A skill that calls GitHub talks to `evals/fake-gh.mjs` instead, which `run.sh` puts on PATH: the
   case's setup writes `.fake-gh/state.json`, and graders read `.fake-gh/calls.log` (see `evals/land/`).
 

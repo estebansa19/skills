@@ -173,6 +173,8 @@ if command -v claude >/dev/null 2>&1; then
   # The version goes in the log: what Claude Code accepts in a manifest changes release to
   # release, so a local pass and a CI failure usually mean two different versions.
   step "Claude Code $(claude --version 2>/dev/null | awk '{print $1}') validates the marketplace and plugin" plugin_validate
+  step "eval graders pass and fail the inputs their cases say (evals/<skill>/grader-cases.mjs)" \
+    node evals/check-graders.mjs
 fi
 step "OpenCode bundle" opencode_bundle
 step "install.sh turns on auto-update in the settings file" auto_update
