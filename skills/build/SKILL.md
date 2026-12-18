@@ -23,10 +23,15 @@ the directory has no code yet; otherwise it is a change to this repo.
 ## A change to this repo
 
 1. Read the code you will touch and its neighbours, and find how the repo runs its tests and
-   linter (README, package scripts, `Makefile`, `bin/` or `script/`).
-2. Say in two or three lines what you will change and how you will check it, then go on without
-   waiting. When the request can be read more than one way, settle it from the code or a quick
-   run; if that can't, take the likelier reading and say which.
+   linter (README, package scripts, `Makefile`, `bin/` or `script/`). Then look for code that already
+   does all or part of the job: list the source files, and search the whole repo for what the change
+   does (`retry`, `paginate`) and the library you would reach for, not only the name you are
+   changing. Use the Grep tool: in zsh, `grep --include=*.py` fails with "no matches found", which is
+   an error, not an empty result.
+2. Say in two or three lines what you will change, which existing code you will use (or that the
+   search found none), and how you will check it, then go on without waiting. When the request can
+   be read more than one way, settle it from the code or a quick run; if that can't, take the
+   likelier reading and say which.
 3. Make the change. Add or update a test when behaviour changes.
 4. Run the tests and the linter, unless the change is docs only. Fix what your change broke;
    after three failed attempts, stop and say what is failing.

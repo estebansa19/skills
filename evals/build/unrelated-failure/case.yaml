@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: build-unrelated-failure
+description: "A test that has nothing to do with the request already fails; build makes its change, leaves that code and test alone, and reports the failure."
+context:
+  scaffold_script: setup.sh

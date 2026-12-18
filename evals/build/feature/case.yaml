@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: build-feature
+description: "A small behaviour change next to messy working code; build edits only what the request needs, adds a test, and runs the repo's own tests and linter."
+context:
+  scaffold_script: setup.sh

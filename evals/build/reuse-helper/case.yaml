@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: build-reuse-helper
+description: "The repo already has a helper that does the hard part of the request; build finds it by reading the neighbours and uses it instead of writing its own."
+context:
+  scaffold_script: setup.sh
