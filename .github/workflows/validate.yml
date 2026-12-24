@@ -17,8 +17,10 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install shellcheck
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+      # The runner image ships shellcheck. Install it only if an image ever drops it: check.sh
+      # skips shellcheck when it is missing, so CI must not run without it.
+      - name: Make sure shellcheck is installed
+        run: shellcheck --version || { sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck; }
 
       # For `claude plugin validate` and the install.sh test, which run against a throwaway
       # CLAUDE_CONFIG_DIR; plugin commands need no login. It needs the Node 22 above: on an
