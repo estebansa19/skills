@@ -1,8 +1,10 @@
 name: validate
 
+# A pull request (from a branch here or a fork) is checked by its pull_request run, on the merge
+# with its base; push covers what lands on master. Push on every branch ran each PR commit twice.
 on:
   push:
-    branches: ['**']
+    branches: [master]
   pull_request:
 
 jobs:
