@@ -17,10 +17,11 @@
  *   2. assert every remaining key is on the documented extension allowlist
  *      -> a typo'd or invented key still fails, which neither check catches alone.
  */
-import { readFileSync, writeFileSync, mkdtempSync, readdirSync, statSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, readdirSync, statSync, existsSync, realpathSync } from "node:fs";
 import { join, dirname, basename, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 
 const ROOT = resolve(new URL("../..", import.meta.url).pathname);
 const MAX_BODY_LINES = 500;
@@ -115,6 +116,11 @@ function frontmatter(text) {
   return { raw: m[1], block: m[0], keys, values, body: text.slice(m[0].length) };
 }
 
+// skills-ref's own validate(), the function its `validate` command runs. npx resolves the pinned package
+// once: starting npx again for each skill took most of this script's time.
+const skillsRefCli = execFileSync("npx", ["--yes", "--package=skills-ref@0.1.5", "-c", "command -v skills-ref"], { encoding: "utf8" }).trim();
+const { validate } = await import(pathToFileURL(join(dirname(realpathSync(skillsRefCli)), "index.js")));
+
 console.log(`Validating ${skillFiles.length} skills, ${agentFiles.length} agents\n`);
 
 for (const file of skillFiles) {
@@ -161,11 +167,8 @@ for (const file of skillFiles) {
   const skillDir = join(tmp, dirName);
   execFileSync("mkdir", ["-p", skillDir]);
   writeFileSync(join(skillDir, "SKILL.md"), `---\n${pruned.join("\n")}\n---\n${fm.body}`);
-  try {
-    execFileSync("npx", ["--yes", "skills-ref@0.1.5", "validate", skillDir], { stdio: "pipe" });
-  } catch (e) {
-    fail(`${rel}: spec fields rejected by skills-ref:\n      ${String(e.stdout || e.message).trim().split("\n").join("\n      ")}`);
-  }
+  const rejected = await validate(skillDir);
+  if (rejected.length) fail(`${rel}: spec fields rejected by skills-ref:\n      ${rejected.join("\n").replaceAll("\n", "\n      ")}`);
 
   // --- relative links resolve ------------------------------------------------
   for (const [, link] of text.matchAll(/\]\((\.\/[^)\s]+|\.\.\/[^)\s]+)\)/g)) {
