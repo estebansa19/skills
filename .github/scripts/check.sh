@@ -14,14 +14,18 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
-failed=()
+# step <title> <command…> starts a check in the background, its output held in a log: the checks
+# don't depend on each other. The loop at the end prints each log in this order and collects
+# every failure: one report at the end beats stopping at the first. Give a check its own
+# directory under $WORK, and write nothing to the repo.
+titles=() pids=()
 step() {
-  printf '\n\033[1m== %s\033[0m\n' "$1"; shift
-  if "$@"; then return 0; fi
-  failed+=("$1")
-  return 0        # keep going: one report at the end beats stopping at the first failure
+  local log="$WORK/${#pids[@]}.log"
+  titles+=("$1"); shift
+  { "$@" || exit 1; } >"$log" 2>&1 &
+  pids+=("$!")
 }
 
 step "skills — frontmatter, size, links, agents, coupling, work versions" \
@@ -36,18 +40,17 @@ step "classify.mjs self-test" \
 step "README is up to date (it is generated, never hand-edited)" \
   node .github/scripts/gen-readme.mjs --check
 
+shellcheck_scripts() {
+  shellcheck install.sh .github/scripts/check.sh || return 1
+  printf '  ok    2 scripts clean\n'
+}
 if command -v shellcheck >/dev/null 2>&1; then
   # Print the version: local (brew) and CI (apt) ship different shellcheck builds with
   # different rulesets — 0.11 dropped SC2015, the Ubuntu build still emits it — so a clean
   # local run does not prove a clean CI run. This puts the reason in both logs.
-  printf '\n\033[1m== shellcheck %s\033[0m\n' "$(shellcheck --version | awk '/^version:/{print $2}')"
-  if shellcheck install.sh .github/scripts/check.sh; then
-    printf '  ok    2 scripts clean\n'
-  else
-    failed+=("shellcheck")
-  fi
+  step "shellcheck $(shellcheck --version | awk '/^version:/{print $2}')" shellcheck_scripts
 else
-  printf '\n\033[1m== shellcheck\033[0m\n  SKIPPED — not installed (brew install shellcheck)\n'
+  step "shellcheck" printf '  SKIPPED — not installed (brew install shellcheck)\n'
 fi
 
 # Claude Code's own validator is the authority on the manifests; `.` checks both. The one warning we accept
@@ -182,11 +185,20 @@ if command -v claude >/dev/null 2>&1; then
   step "install.sh end to end (throwaway Claude config and OpenCode dir)" installer
   step "install.sh piped into bash, as the one-liner runs it" piped_installer
 else
-  printf '\n\033[1m== Claude Code checks\033[0m\n  SKIPPED — claude not on PATH (npm install -g @anthropic-ai/claude-code)\n'
+  step "Claude Code checks" printf '  SKIPPED — claude not on PATH (npm install -g @anthropic-ai/claude-code)\n'
 fi
 
+failed=()
+for i in "${!pids[@]}"; do
+  rc=0; wait "${pids[$i]}" || rc=$?
+  printf '\n\033[1m== %s\033[0m\n' "${titles[$i]}"
+  cat "$WORK/$i.log"
+  [ "$rc" -eq 0 ] || failed+=("${titles[$i]}")
+done
+
 if [ "${#failed[@]}" -gt 0 ]; then
-  printf '\n\033[31mFAILED\033[0m — %s\n' "${failed[*]}"
+  printf '\n\033[31mFAILED\033[0m\n'
+  printf '  %s\n' "${failed[@]}"
   exit 1
 fi
 printf '\n\033[32mAll checks passed.\033[0m\n'
