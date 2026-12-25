@@ -14,7 +14,23 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 WORK="$(mktemp -d)"
-trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$WORK"' EXIT
+
+# On Ctrl-C, stop every check and all it started, and wait for them, so none outlives the script
+# or writes to $WORK while it is being removed. After a full run there is nothing left to stop.
+cleanup() {
+  local group groups
+  groups="$(jobs -p)"
+  for group in $groups; do kill -- "-$group" 2>/dev/null || true; done
+  for group in $groups; do
+    for _ in {1..50}; do
+      kill -0 -- "-$group" 2>/dev/null || continue 2
+      sleep 0.1
+    done
+    kill -KILL -- "-$group" 2>/dev/null || true
+  done
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
 
 # step <title> <command…> starts a check in the background, its output held in a log: the checks
 # don't depend on each other. The loop at the end prints each log in this order and collects
@@ -24,7 +40,9 @@ titles=() pids=()
 step() {
   local log="$WORK/${#pids[@]}.log"
   titles+=("$1"); shift
-  { "$@" || exit 1; } >"$log" 2>&1 &
+  set -m          # its own process group, which cleanup can stop as a whole
+  { "$@" || exit 1; } >"$log" 2>&1 </dev/null &
+  set +m
   pids+=("$!")
 }
 
