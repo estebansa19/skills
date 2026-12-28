@@ -18,6 +18,7 @@ WORK="$(mktemp -d)"
 # On Ctrl-C, stop every check and all it started, and wait for them, so none outlives the script
 # or writes to $WORK while it is being removed. After a full run there is nothing left to stop.
 cleanup() {
+  trap '' INT TERM HUP QUIT   # a second Ctrl-C must not cut this short
   local group groups
   groups="$(jobs -p)"
   for group in $groups; do kill -- "-$group" 2>/dev/null || true; done
@@ -31,6 +32,7 @@ cleanup() {
   rm -rf "$WORK"
 }
 trap cleanup EXIT
+trap 'exit 131' QUIT          # Ctrl-\ too: bash skips the EXIT trap on it
 
 # step <title> <command…> starts a check in the background, its output held in a log: the checks
 # don't depend on each other. The loop at the end prints each log in this order and collects
@@ -195,7 +197,7 @@ if command -v claude >/dev/null 2>&1; then
   # release, so a local pass and a CI failure usually mean two different versions.
   step "Claude Code $(claude --version 2>/dev/null | awk '{print $1}') validates the marketplace and plugin" plugin_validate
   step "eval graders pass and fail the inputs their cases say (evals/<skill>/grader-cases.mjs)" \
-    node evals/check-graders.mjs
+    env TMPDIR="$WORK" node evals/check-graders.mjs   # interrupted, it leaves its directory behind
 fi
 step "OpenCode bundle" opencode_bundle
 step "install.sh turns on auto-update in the settings file" auto_update
